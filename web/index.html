@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SwapBay — Local Model Switchboard</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand-bar">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="14" cy="14" r="10.5"></circle>
+              <circle cx="14" cy="14" r="3"></circle>
+              <line x1="14" y1="14" x2="20" y2="8.5" stroke="#ea580c" stroke-width="2"></line>
+              <circle cx="8" cy="19" r="1.2" fill="#22c55e" stroke="none"></circle>
+              <circle cx="14" cy="21" r="1.2" fill="#22c55e" stroke="none"></circle>
+              <circle cx="20" cy="19" r="1.2" fill="#f59e0b" stroke="none"></circle>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">SwapBay</span>
+            <span class="brand-sub" data-i18n="brand_sub">Model Switchboard</span>
+          </div>
+          <span class="live-dot" id="sidebar-live-dot" aria-label="Gateway status"></span>
+        </div>
+
+        <nav class="nav-menu" aria-label="Primary navigation">
+          <button class="nav-item active" type="button" data-view="switchboard" data-xray="Opens the live 4-layer switchboard and bay inspector.">
+            <span class="nav-needle" aria-hidden="true"></span>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="7" height="6" rx="1.5"></rect>
+              <rect x="14" y="4" width="7" height="6" rx="1.5"></rect>
+              <rect x="8.5" y="14" width="7" height="6" rx="1.5"></rect>
+              <path d="M6.5 10v2.5a1.5 1.5 0 0 0 1.5 1.5h2M17.5 10v2.5a1.5 1.5 0 0 1-1.5 1.5h-2"></path>
+            </svg>
+            <span data-i18n="nav_switchboard">Switchboard</span>
+          </button>
+
+          <details class="nav-advanced-group" id="nav-advanced">
+            <summary class="nav-advanced-toggle">
+              <span data-i18n="nav_advanced">Under the Hood</span>
+              <svg class="nav-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </summary>
+            <div class="nav-advanced-list">
+              <button class="nav-item nav-sub" type="button" data-view="queue" data-xray="Inspect active P0-P3 priority leases, waiting queue, and request history.">
+                <span class="nav-needle" aria-hidden="true"></span>
+                <svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="8" y1="6" x2="21" y2="6"></line>
+                  <line x1="8" y1="12" x2="21" y2="12"></line>
+                  <line x1="8" y1="18" x2="21" y2="18"></line>
+                  <circle cx="4" cy="6" r="1"></circle>
+                  <circle cx="4" cy="12" r="1"></circle>
+                  <circle cx="4" cy="18" r="1"></circle>
+                </svg>
+                <span data-i18n="nav_queue">Queue &amp; History</span>
+              </button>
+              <button class="nav-item nav-sub" type="button" data-view="scan" data-xray="Read-only scan of Apple Silicon unified memory, engines, local weights, and generated config.">
+                <span class="nav-needle" aria-hidden="true"></span>
+                <svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+                </svg>
+                <span data-i18n="nav_scan">Host Scan &amp; Config</span>
+              </button>
+              <button class="nav-item nav-sub" type="button" data-view="doctor" data-xray="Verify Python 3.10+, lsof availability, config file, engines, and protected port locks.">
+                <span class="nav-needle" aria-hidden="true"></span>
+                <svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 12h-4l-3 7-4-14-3 7H2"></path>
+                </svg>
+                <span data-i18n="nav_doctor">Doctor</span>
+              </button>
+            </div>
+          </details>
+        </nav>
+
+        <section class="sidebar-bays" aria-label="Live bay status">
+          <div class="sidebar-caption" data-i18n="sidebar_bays">Live Bays</div>
+          <div class="core-lamp-list" id="sidebar-lamps"></div>
+        </section>
+
+        <div class="sidebar-controls">
+          <button class="xray-btn" type="button" id="btn-xray-toggle" aria-pressed="false" data-xray="Toggles X-Ray Inspector mode. Click any node or button to inspect what it does without running it.">
+            <span class="kbd-hint">?</span>
+            <span data-i18n="xray_btn">X-Ray</span>
+          </button>
+          <span class="mode-badge hidden" id="sidebar-demo-badge">DEMO</span>
+        </div>
+
+        <footer class="sidebar-foot">
+          <div class="foot-item">
+            <span data-i18n="foot_gateway">Gateway</span>
+            <strong class="mono" id="foot-port">:4375</strong>
+          </div>
+          <div class="foot-item">
+            <span data-i18n="foot_protected">Protected</span>
+            <strong class="mono" id="foot-protected">:1234, :11434</strong>
+          </div>
+          <div class="foot-item">
+            <span data-i18n="foot_mode">Mode</span>
+            <strong id="foot-mode">LIVE</strong>
+          </div>
+        </footer>
+      </aside>
+
+      <main class="workspace">
+        <div class="toast-banner hidden" id="toast-banner" role="status" aria-live="polite"></div>
+
+        <div class="xray-bar hidden" id="xray-bar" role="region" aria-label="X-Ray Inspector">
+          <span id="xray-bar-text"></span>
+          <button class="btn btn-sm" type="button" id="btn-xray-exit" data-i18n="xray_exit">Exit</button>
+        </div>
+
+        <!-- View: Switchboard -->
+        <section class="view-panel" id="view-switchboard">
+          <header class="topbar">
+            <div class="topbar-left">
+              <h1 data-i18n="page_title_switchboard">SwapBay Switchboard</h1>
+              <span class="status-chip" id="topbar-status">Ready</span>
+              <span class="demo-pill hidden" id="topbar-demo-pill">DEMO</span>
+            </div>
+            <div class="topbar-right">
+              <span class="mono topbar-url" id="topbar-url">127.0.0.1:4375/v1</span>
+              <div class="lang-switch" role="group" aria-label="Language">
+                <button class="lang-btn active" type="button" data-lang="en">EN</button>
+                <button class="lang-btn" type="button" data-lang="zh">中文</button>
+              </div>
+            </div>
+          </header>
+
+          <div class="scan-banner" id="scan-banner">
+            <div class="scan-banner-copy">
+              <svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                <rect x="9" y="9" width="6" height="6"></rect>
+                <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"></path>
+              </svg>
+              <span id="scan-banner-text" data-i18n="scan_banner_loading">Checking host hardware and local models...</span>
+            </div>
+            <div class="scan-banner-actions">
+              <button class="btn btn-sm" type="button" id="btn-banner-scan" data-i18n="scan_banner_action" data-xray="Runs a read-only host scan for RAM, engines, and weights without changing any file.">Scan Host</button>
+              <button class="btn-icon-plain" type="button" id="btn-banner-dismiss" aria-label="Dismiss scan banner">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <section class="sw-canvas" id="sw-canvas" aria-label="Four-layer model switchboard">
+            <div class="sw-head">
+              <span class="sw-head-meta mono" id="sw-head-meta">128 GB · 3 Mutex · 2 Protected</span>
+              <div class="sw-sim-bar" id="sw-sim-bar" role="group" aria-label="Signal path highlight">
+                <button class="sw-sim-btn active" type="button" data-sim="live" aria-pressed="true" data-i18n="sim_live">Live</button>
+                <button class="sw-sim-btn" type="button" data-sim="sim-fast" aria-pressed="false" data-i18n="sim_fast">Fast MLX</button>
+                <button class="sw-sim-btn" type="button" data-sim="sim-heavy" aria-pressed="false" data-i18n="sim_heavy">Heavy 256K</button>
+                <button class="sw-sim-btn" type="button" data-sim="sim-voice" aria-pressed="false" data-i18n="sim_voice">Voice Bypass</button>
+              </div>
+            </div>
+
+            <svg class="sw-wires" id="sw-wires" aria-hidden="true"></svg>
+
+            <div class="sw-layers">
+              <!-- Layer 1: Shells -->
+              <div class="sw-layer sw-layer-1">
+                <span class="sw-layer-tag" data-i18n="layer1_label">Shells</span>
+                <div class="sw-row sw-row-shells">
+                  <button class="sw-node sw-node-compact" type="button" data-sw-node="orca" data-xray="Multi-agent workspace shell routing local model calls through the harnesses below.">
+                    <svg class="sw-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="4" width="18" height="14" rx="2"></rect>
+                      <line x1="8" y1="21" x2="16" y2="21"></line>
+                      <line x1="12" y1="18" x2="12" y2="21"></line>
+                    </svg>
+                    <span class="sw-node-title">Orca</span>
+                    <span class="sw-node-sub mono">Shell</span>
+                  </button>
+                  <button class="sw-node sw-node-compact" type="button" data-sw-node="t3" data-xray="Coding editor and CLI shells sharing the same SwapBay port.">
+                    <svg class="sw-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="4 17 10 11 4 5"></polyline>
+                      <line x1="12" y1="19" x2="20" y2="19"></line>
+                    </svg>
+                    <span class="sw-node-title">T3 Code</span>
+                    <span class="sw-node-sub mono">Editor &amp; CLI</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Layer 2: Harnesses -->
+              <div class="sw-layer sw-layer-2">
+                <span class="sw-layer-tag" data-i18n="layer2_label">Harnesses</span>
+                <div class="sw-row sw-row-harnesses">
+                  <button class="sw-node" type="button" data-sw-node="pi" data-xray="Pi coding harness. Click to inspect snippet, connect, or test.">
+                    <div class="sw-node-top">
+                      <span class="sw-dot emerald"></span>
+                      <span class="sw-node-title">Pi</span>
+                      <span class="sw-node-state ok">Connected</span>
+                    </div>
+                    <span class="sw-node-sub mono">:4375/v1</span>
+                  </button>
+                  <button class="sw-node" type="button" data-sw-node="opencode" data-xray="OpenCode harness. Handles opencode.json and opencode.jsonc allowlist shadowing with backups.">
+                    <div class="sw-node-top">
+                      <span class="sw-dot slate"></span>
+                      <span class="sw-node-title">OpenCode</span>
+                      <span class="sw-node-state">Ready</span>
+                    </div>
+                    <span class="sw-node-sub mono">1-click connect</span>
+                  </button>
+                  <button class="sw-node" type="button" data-sw-node="magpie" data-xray="Magpie protocol bridge unlocking Claude Code (/v1/messages) and Codex (/v1/responses) on top of SwapBay.">
+                    <div class="sw-node-top">
+                      <span class="sw-dot slate"></span>
+                      <span class="sw-node-title">Magpie</span>
+                      <span class="sw-node-state">Ready</span>
+                    </div>
+                    <span class="sw-node-sub mono">Claude Code / Codex</span>
+                  </button>
+                  <button class="sw-node sw-node-bypass" type="button" data-sw-node="voice" data-xray="P0 realtime bypass directly to protected lane. Never blocked by heavy model switches.">
+                    <div class="sw-node-top">
+                      <span class="sw-dot amber"></span>
+                      <span class="sw-node-title">Voice / Realtime</span>
+                      <span class="sw-node-state amber">P0</span>
+                    </div>
+                    <span class="sw-node-sub mono">Direct bypass</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Layer 3: SwapBay Core -->
+              <div class="sw-layer sw-layer-3">
+                <span class="sw-layer-tag" data-i18n="layer3_label">Core Gateway</span>
+                <div class="sw-core" role="button" tabindex="0" data-sw-node="core" data-xray="SwapBay Core gateway owning memory safety, P0-P3 priority queues, Wait-to-Drain, and 60s cooldown.">
+                  <div class="sw-core-top">
+                    <div class="sw-core-title-wrap">
+                      <span class="sw-core-title" data-i18n="core_title">SwapBay Core</span>
+                      <span class="sw-core-port mono" id="sw-core-port">:4375</span>
+                      <span class="sw-cd-badge mono" id="sw-core-cd">Cooldown ready</span>
+                      <button class="sw-force-btn hidden" type="button" id="sw-core-force-btn" data-i18n="cd_force">Force now</button>
+                    </div>
+                    <div class="sw-prio-strip mono" aria-label="Priority lease counters">
+                      <span class="sw-prio-item">P0 <strong id="sw-p0-val">0</strong></span>
+                      <span class="sw-prio-item">P1 <strong id="sw-p1-val">0/0</strong></span>
+                      <span class="sw-prio-item">P2 <strong id="sw-p2-val">0</strong></span>
+                      <span class="sw-prio-item">P3 <strong id="sw-p3-val">0/0</strong></span>
+                    </div>
+                  </div>
+                  <div class="sw-mem-wrap">
+                    <div class="sw-mem-bar" aria-label="Unified memory allocation bar">
+                      <div class="sw-mem-seg os" id="sw-mem-os" style="width: 14%"></div>
+                      <div class="sw-mem-seg prot" id="sw-mem-prot" style="width: 12%"></div>
+                      <div class="sw-mem-seg active emerald" id="sw-mem-active" style="width: 34%"></div>
+                    </div>
+                    <div class="sw-mem-legend mono">
+                      <span><i class="sw-swatch os"></i><span id="sw-mem-legend-os">OS ~18G</span></span>
+                      <span><i class="sw-swatch prot"></i><span id="sw-mem-legend-prot">Protected ~15.6G</span></span>
+                      <span><i class="sw-swatch active" id="sw-swatch-active"></i><span id="sw-mem-legend-active">Fast MLX ~44G</span></span>
+                      <span class="sw-mem-summary" id="sw-mem-summary">54 GB free · 128 GB unified</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Layer 4: Engines (Left Mutex / Right Protected) -->
+              <div class="sw-layer sw-layer-4">
+                <span class="sw-layer-tag" data-i18n="layer4_label">Engines</span>
+                <div class="sw-engine-split">
+                  <div class="sw-engine-group sw-engine-mutex">
+                    <div class="sw-row sw-row-mutex" id="sw-mutex-row"></div>
+                    <div class="sw-group-caption" data-i18n="layer4_mutex">Mutex Heavy Bays (1 active)</div>
+                  </div>
+                  <div class="sw-engine-divider" aria-hidden="true"></div>
+                  <div class="sw-engine-group sw-engine-prot">
+                    <div class="sw-row sw-row-prot" id="sw-prot-row"></div>
+                    <div class="sw-group-caption" data-i18n="layer4_prot">Protected Bays (Always On)</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="sw-inspector" id="sw-inspector" aria-label="Selected node inspector"></section>
+        </section>
+
+        <!-- View: Queue & History -->
+        <section class="view-panel hidden" id="view-queue">
+          <header class="topbar">
+            <div class="topbar-left">
+              <h1 data-i18n="page_title_queue">Queue &amp; History</h1>
+            </div>
+            <div class="topbar-right">
+              <div class="lang-switch" role="group" aria-label="Language">
+                <button class="lang-btn active" type="button" data-lang="en">EN</button>
+                <button class="lang-btn" type="button" data-lang="zh">中文</button>
+              </div>
+            </div>
+          </header>
+          <section class="ceramic-panel" id="queue-panel"></section>
+        </section>
+
+        <!-- View: Host Scan & Config -->
+        <section class="view-panel hidden" id="view-scan">
+          <header class="topbar">
+            <div class="topbar-left">
+              <h1 data-i18n="page_title_scan">Host Scan &amp; Config</h1>
+            </div>
+            <div class="topbar-right">
+              <button class="btn btn-sm" type="button" id="btn-scan-refresh" data-i18n="btn_rescan">Rescan Host</button>
+              <button class="btn btn-sm btn-primary" type="button" id="btn-scan-write" data-i18n="btn_write_config">Save Config</button>
+              <div class="lang-switch" role="group" aria-label="Language">
+                <button class="lang-btn active" type="button" data-lang="en">EN</button>
+                <button class="lang-btn" type="button" data-lang="zh">中文</button>
+              </div>
+            </div>
+          </header>
+          <section class="ceramic-panel" id="scan-panel"></section>
+        </section>
+
+        <!-- View: Doctor -->
+        <section class="view-panel hidden" id="view-doctor">
+          <header class="topbar">
+            <div class="topbar-left">
+              <h1 data-i18n="page_title_doctor">Doctor</h1>
+            </div>
+            <div class="topbar-right">
+              <button class="btn btn-sm" type="button" id="btn-doctor-refresh" data-i18n="btn_run_doctor">Re-run Checks</button>
+              <div class="lang-switch" role="group" aria-label="Language">
+                <button class="lang-btn active" type="button" data-lang="en">EN</button>
+                <button class="lang-btn" type="button" data-lang="zh">中文</button>
+              </div>
+            </div>
+          </header>
+          <section class="ceramic-panel" id="doctor-panel"></section>
+        </section>
+      </main>
+    </div>
+
+    <script src="/i18n.js"></script>
+    <script src="/switchboard.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "gateway": {
+    "host": "127.0.0.1",
+    "port": 4375,
+    "cooldown_s": 60,
+    "max_queue_wait_s": 900,
+    "default_lane": "fast-mlx",
+    "hook_shield_enabled": true
+  },
+  "hardware": {
+    "memory_gb": 128
+  },
+  "weight_dirs": [
+    "~/.lmstudio/models",
+    "~/.cache/huggingface/hub",
+    "~/Models"
+  ],
+  "protected_lanes": [
+    {
+      "id": "voice-fast",
+      "label": "Voice / Realtime",
+      "engine": "lmstudio",
+      "model_id": "realtime-voice-26b-4bit",
+      "port": 1234,
+      "role": "realtime",
+      "mem_estimate_gb": 14.0,
+      "context_label": "16K",
+      "note": "Always-on realtime lane. SwapBay never stops or unloads this port."
+    },
+    {
+      "id": "embeddings",
+      "label": "Embeddings",
+      "engine": "ollama",
+      "model_id": "bge-m3:latest",
+      "port": 11434,
+      "role": "realtime",
+      "mem_estimate_gb": 1.6,
+      "context_label": "8K",
+      "note": "Always-on vector embeddings lane. Hard-locked against switching."
+    }
+  ],
+  "mutex_lanes": [
+    {
+      "id": "fast-mlx",
+      "label": "Fast MLX",
+      "subtitle": "Qwen 35B-A3B · oMLX + DFlash2 · 1M",
+      "engine": "omlx",
+      "model_id": "fast-mlx",
+      "aliases": ["fast-mlx", "qwen-fast"],
+      "port": 8000,
+      "start_cmd": ["omlx", "serve", "--model-dir", "~/Models/mlx", "--host", "127.0.0.1", "--port", "8000", "--headless"],
+      "stop_cmd": [],
+      "stop_timeout_s": 25.0,
+      "context_length": 1048576,
+      "context_label": "1M",
+      "max_tokens": 16384,
+      "concurrent_safe": true,
+      "mem_estimate_gb": 44.0,
+      "mem_tight": false,
+      "model_path": "~/Models/mlx/qwen-35b-a3b-6bit",
+      "format": "mlx",
+      "recommended": true,
+      "bench_summary": "Continuous batching default bay for daily coding and chat."
+    },
+    {
+      "id": "fallback-mlx",
+      "label": "Fallback MLX",
+      "subtitle": "Qwen 35B-A3B · Rapid-MLX · 1M",
+      "engine": "rapid-mlx",
+      "model_id": "fallback-mlx",
+      "aliases": ["fallback-mlx"],
+      "port": 8080,
+      "start_cmd": ["rapid-mlx", "serve", "--model", "~/Models/mlx/qwen-35b-a3b-6bit", "--port", "8080"],
+      "stop_cmd": [],
+      "stop_timeout_s": 12.0,
+      "context_length": 1048576,
+      "context_label": "1M",
+      "max_tokens": 16384,
+      "concurrent_safe": false,
+      "mem_estimate_gb": 45.0,
+      "mem_tight": false,
+      "model_path": "~/Models/mlx/qwen-35b-a3b-6bit",
+      "format": "mlx",
+      "recommended": false,
+      "bench_summary": "Zero disk KV cache fallback bay."
+    },
+    {
+      "id": "heavy-gguf",
+      "label": "Heavy 256K",
+      "subtitle": "Heavy GGUF · Strata + DFlash2 · 256K",
+      "engine": "strata",
+      "model_id": "heavy-gguf",
+      "aliases": ["heavy-gguf"],
+      "port": 8089,
+      "start_cmd": ["strata", "launch", "--model-path", "~/Models/gguf/qwen-heavy-256k-iq3_s.gguf", "--context", "256k", "--port", "8089", "--no-tui", "--yes"],
+      "stop_cmd": ["strata", "launch", "--stop"],
+      "stop_timeout_s": 15.0,
+      "context_length": 262144,
+      "context_label": "256K",
+      "max_tokens": 16384,
+      "concurrent_safe": false,
+      "mem_estimate_gb": 56.0,
+      "mem_tight": true,
+      "model_path": "~/Models/gguf/qwen-heavy-256k-iq3_s.gguf",
+      "format": "gguf",
+      "recommended": false,
+      "bench_summary": "Large reasoning bay. Switch back to Fast MLX when finished."
+    }
+  ]
+}

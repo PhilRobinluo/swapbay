@@ -34,10 +34,12 @@ Then you open two coding agents at once. One hits `:8000`, another wakes up `:80
 Try the full interactive 128 GB switchboard without touching any local engine or config file:
 
 ```bash
-git clone https://github.com/<your-org>/swapbay.git
+git clone https://github.com/PhilRobinluo/swapbay.git
 cd swapbay
 SWAPBAY_DEMO=1 python3 -m swapbay up
 ```
+
+![SwapBay Interactive Demo](docs/screenshots/swapbay-demo.gif)
 
 Or install the launcher symlink into `~/.local/bin/swapbay`:
 

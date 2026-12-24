@@ -34,10 +34,12 @@
 不用安装任何模型，也不会改动你机器上的任何服务或配置文件：
 
 ```bash
-git clone https://github.com/<your-org>/swapbay.git
+git clone https://github.com/PhilRobinluo/swapbay.git
 cd swapbay
 SWAPBAY_DEMO=1 python3 -m swapbay up
 ```
+
+![SwapBay 交互演示动图](docs/screenshots/swapbay-demo.gif)
 
 也可以一键软链到 `~/.local/bin/swapbay`：
 

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 
 from swapbay.config import config_from_dict
-from swapbay.switcher import MutexLaneSwitcher, stop_lane_process
+from swapbay.switcher import MutexLaneSwitcher, _build_start_cmd, start_lane_process, stop_lane_process
 
 
 def _make_cfg(cooldown_s: float = 60.0):
@@ -183,6 +185,86 @@ class TestMutexLaneSwitcher(unittest.TestCase):
         c_rst, r_rst = sw.assign_model("fast-mlx", reset=True)
         self.assertEqual(c_rst, 200)
         self.assertFalse(r_rst["state"]["lanes"][0]["is_overridden"])
+
+    def test_build_start_cmd_overrides_per_engine(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            alt_mlx = root / "alt-mlx"
+            alt_mlx.mkdir()
+            (alt_mlx / "config.json").write_text("{}", encoding="utf-8")
+
+            shard_dir = root / "Qwen-Alt-Q4_K_M"
+            shard_dir.mkdir()
+            s1 = shard_dir / "model-00001-of-00002.gguf"
+            s1.write_bytes(b"g")
+
+            cfg = config_from_dict(
+                {
+                    "mutex_lanes": [
+                        {
+                            "id": "omlx-lane",
+                            "engine": "omlx",
+                            "port": 8000,
+                            "start_cmd": ["omlx", "serve", "--model-dir", "/old/parent", "--port", "8000"],
+                        },
+                        {
+                            "id": "rapid-lane",
+                            "engine": "rapid-mlx",
+                            "port": 8080,
+                            "start_cmd": ["rapid-mlx", "serve", "--model", "/old/mlx", "--port", "8080"],
+                        },
+                        {
+                            "id": "strata-lane",
+                            "engine": "strata",
+                            "port": 8089,
+                            "start_cmd": ["strata", "launch", "--model", "iq3_s", "--family", "qwen", "--model-path", "/old/dir", "--context", "256k"],
+                        },
+                        {
+                            "id": "llama-lane",
+                            "engine": "llama-server",
+                            "port": 8081,
+                            "start_cmd": ["llama-server", "-m", "/old.gguf", "--port", "8081", "-c", "32768"],
+                        },
+                    ]
+                }
+            )
+            by_id = {m.id: m for m in cfg.mutex_lanes}
+
+            omlx_cmd = _build_start_cmd(by_id["omlx-lane"], {"model_path": str(alt_mlx)})
+            self.assertEqual(omlx_cmd[omlx_cmd.index("--model-dir") + 1], str(root))
+
+            rapid_cmd = _build_start_cmd(by_id["rapid-lane"], {"model_path": str(alt_mlx), "context_length": 65536})
+            self.assertNotIn("--model", rapid_cmd)
+            self.assertEqual(rapid_cmd[:3], ["rapid-mlx", "serve", str(alt_mlx)])
+            self.assertEqual(rapid_cmd[rapid_cmd.index("--context-length") + 1], "65536")
+
+            strata_cmd = _build_start_cmd(by_id["strata-lane"], {"model_path": str(shard_dir), "context_length": 131072})
+            self.assertEqual(strata_cmd[strata_cmd.index("--model") + 1], "q4_k_m")
+            self.assertEqual(strata_cmd[strata_cmd.index("--family") + 1], "qwen")
+            self.assertEqual(strata_cmd[strata_cmd.index("--model-path") + 1], str(shard_dir))
+            self.assertEqual(strata_cmd[strata_cmd.index("--context") + 1], "128k")
+
+            llama_cmd = _build_start_cmd(by_id["llama-lane"], {"model_path": str(shard_dir), "context_length": 16384})
+            self.assertEqual(llama_cmd[llama_cmd.index("-m") + 1], str(s1))
+            self.assertEqual(llama_cmd[llama_cmd.index("-c") + 1], "16384")
+
+    def test_start_lane_missing_executable_friendly_error(self) -> None:
+        cfg = config_from_dict(
+            {
+                "mutex_lanes": [
+                    {
+                        "id": "bad",
+                        "engine": "omlx",
+                        "port": 8000,
+                        "start_cmd": ["definitely-missing-swapbay-binary", "serve"],
+                    }
+                ]
+            }
+        )
+        ok, proc, err = start_lane_process(cfg.mutex_lanes[0])
+        self.assertFalse(ok)
+        self.assertIsNone(proc)
+        self.assertIn("not found", err.lower())
 
 
 if __name__ == "__main__":

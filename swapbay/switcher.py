@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,7 +14,15 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import MutexLaneConfig, SwapBayConfig, get_state_dir, scan_local_weights
+from .config import (
+    MutexLaneConfig,
+    SwapBayConfig,
+    get_state_dir,
+    infer_strata_hints,
+    resolve_gguf_entry_file,
+    resolve_omlx_model_dir,
+    scan_local_weights,
+)
 from .utils import (
     TTLCache,
     clean_env,
@@ -139,26 +148,99 @@ def stop_lane_process(
     return True, f"Stopped {lane.label} and released :{lane.port}."
 
 
+def _replace_flag_value(cmd: list[str], flags: tuple[str, ...], value: str) -> bool:
+    for flag in flags:
+        if flag in cmd:
+            idx = cmd.index(flag)
+            if idx + 1 < len(cmd):
+                cmd[idx + 1] = value
+                return True
+    return False
+
+
+def _strip_flag_pair(cmd: list[str], flag: str) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(cmd):
+        if cmd[i] == flag and i + 1 < len(cmd):
+            i += 2
+            continue
+        out.append(cmd[i])
+        i += 1
+    return out
+
+
+def _format_ctx_arg(ctx_len: int) -> str:
+    if ctx_len >= 1024 and ctx_len % 1024 == 0:
+        return f"{ctx_len // 1024}k"
+    return str(ctx_len)
+
+
 def _build_start_cmd(lane: MutexLaneConfig, override: dict[str, Any] | None = None) -> list[str]:
     ov = override or {}
     cmd = [os.path.expanduser(part) for part in lane.start_cmd]
     model_path = ov.get("model_path")
     if model_path and cmd:
         expanded = str(expand_path(model_path))
-        replaced = False
-        for flag in ("--model-path", "--model-dir", "--model"):
-            if flag in cmd:
-                idx = cmd.index(flag)
-                if idx + 1 < len(cmd):
-                    if flag == "--model-dir" and Path(expanded).is_dir():
-                        cmd[idx + 1] = str(Path(expanded).parent) if lane.engine == "omlx" else expanded
-                    else:
-                        cmd[idx + 1] = expanded
-                    replaced = True
-                    break
-        if not replaced and lane.engine in ("omlx", "rapid-mlx", "strata"):
-            cmd.extend(["--model-path", expanded])
+        if lane.engine == "rapid-mlx":
+            # `rapid-mlx serve <model> ...` takes the model as a positional argument (no --model flag).
+            cmd = _strip_flag_pair(cmd, "--model")
+            cmd = _strip_flag_pair(cmd, "--model-path")
+            if "serve" in cmd:
+                s_idx = cmd.index("serve")
+                if s_idx + 1 < len(cmd) and not cmd[s_idx + 1].startswith("-"):
+                    cmd[s_idx + 1] = expanded
+                else:
+                    cmd.insert(s_idx + 1, expanded)
+            else:
+                cmd.insert(1, expanded)
+        elif lane.engine == "omlx":
+            model_dir = str(expand_path(resolve_omlx_model_dir(expanded)))
+            if not _replace_flag_value(cmd, ("--model-dir",), model_dir):
+                cmd.extend(["--model-dir", model_dir])
+        elif lane.engine == "strata":
+            cmd = _strip_flag_pair(cmd, "--model")
+            cmd = _strip_flag_pair(cmd, "--family")
+            if not _replace_flag_value(cmd, ("--model-path",), expanded):
+                cmd.extend(["--model-path", expanded])
+            quant, family = infer_strata_hints(expanded)
+            insert_at = cmd.index("--model-path")
+            extras: list[str] = []
+            if quant:
+                extras.extend(["--model", quant])
+            if family:
+                extras.extend(["--family", family])
+            if extras:
+                cmd[insert_at:insert_at] = extras
+        elif lane.engine == "llama-server":
+            entry = str(expand_path(resolve_gguf_entry_file(expanded)))
+            if not _replace_flag_value(cmd, ("-m", "--model"), entry):
+                cmd.extend(["-m", entry])
+        else:
+            if not _replace_flag_value(cmd, ("--model-path", "--model-dir", "--model", "-m"), expanded):
+                cmd.extend(["--model-path", expanded])
+
+    ctx_raw = ov.get("context_length")
+    if ctx_raw and cmd:
+        ctx_int = int(ctx_raw)
+        if lane.engine == "strata":
+            ctx_str = _format_ctx_arg(ctx_int)
+            if not _replace_flag_value(cmd, ("--context",), ctx_str):
+                cmd.extend(["--context", ctx_str])
+        elif lane.engine == "llama-server":
+            if not _replace_flag_value(cmd, ("-c", "--ctx-size"), str(ctx_int)):
+                cmd.extend(["-c", str(ctx_int)])
+        elif lane.engine == "rapid-mlx":
+            if not _replace_flag_value(cmd, ("--context-length",), str(ctx_int)):
+                cmd.extend(["--context-length", str(ctx_int)])
     return cmd
+
+
+def _resolve_executable(cmd0: str, path_env: str) -> str:
+    if os.sep in cmd0:
+        p = Path(cmd0)
+        return str(p) if p.is_file() and os.access(p, os.X_OK) else ""
+    return shutil.which(cmd0, path=path_env) or ""
 
 
 def start_lane_process(
@@ -170,10 +252,18 @@ def start_lane_process(
     cmd = _build_start_cmd(lane, override)
     if not cmd:
         return False, None, f"No start_cmd configured for lane '{lane.id}'."
+    env = clean_env()
+    exe = _resolve_executable(cmd[0], env["PATH"])
+    if not exe:
+        return (
+            False,
+            None,
+            f"Executable '{cmd[0]}' not found for lane '{lane.id}'. Install it or update start_cmd in config.json.",
+        )
+    cmd[0] = exe
     log_dir = (state_dir or get_state_dir()) / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"lane-{lane.id}.log"
-    env = clean_env()
     if override and override.get("model_path"):
         env["MODEL_DIR"] = str(expand_path(override["model_path"]))
     try:

@@ -59,8 +59,8 @@ SUPPORTED_ENGINES: dict[str, dict[str, Any]] = {
         "stop_timeout_s": 25.0,
         "binaries": ("omlx",),
         "candidate_paths": (
-            "~/.local/share/omlx-bench/venv/bin/omlx",
             "~/.omlx/bin/omlx",
+            "~/.local/bin/omlx",
             "/opt/homebrew/bin/omlx",
             "/usr/local/bin/omlx",
         ),
@@ -95,6 +95,21 @@ SUPPORTED_ENGINES: dict[str, dict[str, Any]] = {
             "/usr/local/bin/strata",
         ),
         "app_paths": ("/Applications/Strata.app",),
+    },
+    "llama-server": {
+        "id": "llama-server",
+        "label": "llama-server",
+        "default_port": 8081,
+        "format": "gguf",
+        "concurrent_safe": False,
+        "stop_timeout_s": 12.0,
+        "binaries": ("llama-server",),
+        "candidate_paths": (
+            "~/.local/bin/llama-server",
+            "/opt/homebrew/bin/llama-server",
+            "/usr/local/bin/llama-server",
+        ),
+        "app_paths": (),
     },
     "lmstudio": {
         "id": "lmstudio",
@@ -762,6 +777,120 @@ def scan_local_weights(
     }
 
 
+_STRATA_QUANT_PATTERNS: tuple[str, ...] = (
+    "ud-q4_k_xl",
+    "ud-q3_k_xl",
+    "ud-q2_k_xl",
+    "iq3_xxs",
+    "iq3_xs",
+    "iq3_s",
+    "iq2_xxs",
+    "iq2_xs",
+    "iq2_s",
+    "iq4_xs",
+    "iq4_nl",
+    "q4_k_m",
+    "q4_k_s",
+    "q5_k_m",
+    "q6_k",
+    "q8_0",
+    "q2_0",
+)
+_STRATA_FAMILY_TOKENS: tuple[str, ...] = (
+    "qwen",
+    "swift",
+    "coder",
+    "deepseek",
+    "llama",
+    "gemma",
+    "mistral",
+    "glm",
+)
+
+
+def resolve_omlx_model_dir(model_path: str | Path) -> str:
+    """Return the parent directory expected by `omlx serve --model-dir`.
+
+    `omlx serve --model-dir` scans subdirectories for `config.json` + `*.safetensors`,
+    so pointing it at a single model directory fails to discover the model.
+    """
+    raw = str(model_path or "").strip()
+    if not raw:
+        return "~/Models/mlx"
+    expanded = expand_path(raw)
+    if (expanded / "config.json").is_file() or not expanded.is_dir():
+        parent = expanded.parent
+        return compact_home(parent) if raw.startswith("~") else str(parent)
+    return compact_home(expanded) if raw.startswith("~") else str(expanded)
+
+
+def resolve_gguf_entry_file(model_path: str | Path) -> str:
+    """Resolve a GGUF file or shard directory to the primary `.gguf` entry file."""
+    raw = str(model_path or "").strip()
+    if not raw:
+        return ""
+    expanded = expand_path(raw)
+    if expanded.is_dir():
+        shards = sorted(p for p in expanded.iterdir() if p.is_file() and p.name.endswith(".gguf"))
+        if shards:
+            chosen = shards[0]
+            return compact_home(chosen) if raw.startswith("~") else str(chosen)
+    return raw
+
+
+def infer_strata_hints(model_path: str | Path) -> tuple[str, str]:
+    """Best-effort generic extraction of Strata `--model` (quant) and `--family` flags."""
+    raw = str(model_path or "")
+    p = Path(raw)
+    entry = Path(resolve_gguf_entry_file(raw)) if raw else p
+    hay = f"{p.parent.name}/{p.name}/{entry.name}".lower()
+    quant = ""
+    for tok in _STRATA_QUANT_PATTERNS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", hay):
+            quant = tok
+            break
+    family = ""
+    for fam in _STRATA_FAMILY_TOKENS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(fam)}(?![a-z])", hay):
+            family = fam
+            break
+    return quant, family
+
+
+def build_strata_launch_cmd(
+    bin_cmd: str,
+    model_path: str,
+    context_label: str,
+    port: int,
+) -> list[str]:
+    """Build a safe, non-interactive `strata launch` command with explicit hints."""
+    cmd = [bin_cmd, "launch"]
+    quant, family = infer_strata_hints(model_path)
+    if quant:
+        cmd.extend(["--model", quant])
+    if family:
+        cmd.extend(["--family", family])
+    cmd.extend(
+        [
+            "--model-path",
+            model_path,
+            "--context",
+            context_label.lower(),
+            "--vision",
+            "off",
+            "--tune",
+            "skip",
+            "--access",
+            "local",
+            "--port",
+            str(port),
+            "--no-tui",
+            "--yes",
+        ]
+    )
+    return cmd
+
+
 def _check_harness_points_to_port(hid: str, cfg_path: Path, port: int) -> bool:
     needle = f":{port}"
     if hid == "pi" and cfg_path.is_file():
@@ -778,7 +907,7 @@ def _check_harness_points_to_port(hid: str, cfg_path: Path, port: int) -> bool:
                 continue
             try:
                 txt = cand.read_text(encoding="utf-8", errors="ignore")
-                if needle in txt and ("swapbay" in txt.lower() or "local-cockpit" in txt.lower()):
+                if needle in txt and "swapbay" in txt.lower():
                     return True
             except OSError:
                 continue
@@ -849,18 +978,27 @@ def recommend_config(
     ol = eng_map.get("ollama")
     if ol and (ol["installed"] or ol["running"]):
         ol_models = [w["display_name"] for w in weights if w["source"] == "ollama"]
-        emb = next((m for m in ol_models if "embed" in m.lower() or "bge" in m.lower()), ol["served_models"][0] if ol["served_models"] else "bge-m3:latest")
+        emb = next(
+            (m for m in ol_models if is_protected_weight_name(m)),
+            None,
+        )
+        chosen_ol = emb or (ol["served_models"][0] if ol["served_models"] else (ol_models[0] if ol_models else "bge-m3:latest"))
+        is_emb = is_protected_weight_name(chosen_ol)
         protected_lanes.append(
             {
-                "id": "embeddings",
-                "label": "Ollama (Embeddings)",
+                "id": "embeddings" if is_emb else "ollama-protected",
+                "label": "Ollama (Embeddings)" if is_emb else "Ollama (Protected)",
                 "engine": "ollama",
-                "model_id": emb,
+                "model_id": chosen_ol,
                 "port": 11434,
                 "role": "realtime",
-                "mem_estimate_gb": 1.6,
+                "mem_estimate_gb": 1.6 if is_emb else (8.0 if mem_gb >= 64 else 4.0),
                 "context_label": "8K",
-                "note": "Always-on local embeddings lane. Hard-locked against switching.",
+                "note": (
+                    "Always-on local embeddings lane. Hard-locked against switching."
+                    if is_emb
+                    else "Always-on Ollama lane (hard-locked by default so SwapBay never kills it)."
+                ),
             }
         )
 
@@ -884,6 +1022,7 @@ def recommend_config(
         est = round(max(12.0, (primary_mlx["size_gb"] * 1.45) if primary_mlx else 28.0), 1)
         mpath = primary_mlx["path"] if primary_mlx else "~/Models/mlx/default-model"
         mname = primary_mlx["display_name"] if primary_mlx else "mlx-primary"
+        model_dir = resolve_omlx_model_dir(mpath)
         bin_cmd = omlx["binary_path"] or "omlx"
         mutex_lanes.append(
             {
@@ -894,7 +1033,7 @@ def recommend_config(
                 "model_id": "fast-mlx",
                 "aliases": ["fast-mlx", "default-mlx"],
                 "port": 8000,
-                "start_cmd": [bin_cmd, "serve", "--model-dir", mpath, "--host", "127.0.0.1", "--port", "8000", "--headless"],
+                "start_cmd": [bin_cmd, "serve", "--model-dir", model_dir, "--host", "127.0.0.1", "--port", "8000", "--headless"],
                 "stop_cmd": [],
                 "stop_timeout_s": 25.0,
                 "context_length": primary_ctx,
@@ -925,7 +1064,17 @@ def recommend_config(
                 "model_id": "fallback-mlx",
                 "aliases": ["fallback-mlx"],
                 "port": 8080,
-                "start_cmd": [bin_cmd, "serve", "--model", mpath, "--port", "8080"],
+                "start_cmd": [
+                    bin_cmd,
+                    "serve",
+                    mpath,
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "8080",
+                    "--no-preflight",
+                    "--disable-disk-caches",
+                ],
                 "stop_cmd": [],
                 "stop_timeout_s": 12.0,
                 "context_length": primary_ctx,
@@ -947,28 +1096,71 @@ def recommend_config(
         mpath = heavy_gguf["path"] if heavy_gguf else "~/Models/gguf/heavy-model.gguf"
         mname = heavy_gguf["display_name"] if heavy_gguf else "heavy-gguf"
         bin_cmd = strata["binary_path"] or "strata"
+        ctx_label = _format_ctx_label(heavy_ctx)
         mutex_lanes.append(
             {
                 "id": "heavy-gguf",
                 "label": "Heavy GGUF",
-                "subtitle": f"{mname} · Strata · {_format_ctx_label(heavy_ctx)}",
+                "subtitle": f"{mname} · Strata · {ctx_label}",
                 "engine": "strata",
                 "model_id": "heavy-gguf",
                 "aliases": ["heavy-gguf"],
                 "port": 8089,
-                "start_cmd": [bin_cmd, "launch", "--model-path", mpath, "--context", _format_ctx_label(heavy_ctx).lower(), "--port", "8089", "--no-tui", "--yes"],
+                "start_cmd": build_strata_launch_cmd(bin_cmd, mpath, ctx_label, 8089),
                 "stop_cmd": [bin_cmd, "launch", "--stop"],
                 "stop_timeout_s": 15.0,
                 "context_length": heavy_ctx,
-                "context_label": _format_ctx_label(heavy_ctx),
+                "context_label": ctx_label,
                 "max_tokens": 16384,
                 "concurrent_safe": False,
                 "mem_estimate_gb": est,
                 "mem_tight": bool(mem_gb <= 0 or est > mem_gb * 0.48),
                 "model_path": mpath,
                 "format": "gguf",
-                "recommended": False,
+                "recommended": len(mutex_lanes) == 0,
                 "bench_summary": "Large-model heavy lane (switch back when done if RAM is tight)",
+            }
+        )
+
+    llama = eng_map.get("llama-server")
+    if llama and (llama["installed"] or llama["running"]):
+        est = round(max(10.0, (heavy_gguf["size_gb"] * 1.2) if heavy_gguf else 24.0), 1)
+        mpath = heavy_gguf["path"] if heavy_gguf else "~/Models/gguf/model.gguf"
+        mname = heavy_gguf["display_name"] if heavy_gguf else "llama-gguf"
+        entry_file = resolve_gguf_entry_file(mpath)
+        bin_cmd = llama["binary_path"] or "llama-server"
+        mutex_lanes.append(
+            {
+                "id": "llama-gguf",
+                "label": "Llama.cpp GGUF",
+                "subtitle": f"{mname} · llama-server · {_format_ctx_label(heavy_ctx)}",
+                "engine": "llama-server",
+                "model_id": "llama-gguf",
+                "aliases": ["llama-gguf", "llama-server"],
+                "port": 8081,
+                "start_cmd": [
+                    bin_cmd,
+                    "-m",
+                    entry_file,
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "8081",
+                    "-c",
+                    str(heavy_ctx),
+                ],
+                "stop_cmd": [],
+                "stop_timeout_s": 12.0,
+                "context_length": heavy_ctx,
+                "context_label": _format_ctx_label(heavy_ctx),
+                "max_tokens": 16384,
+                "concurrent_safe": False,
+                "mem_estimate_gb": est,
+                "mem_tight": bool(mem_gb > 0 and est > mem_gb * 0.6),
+                "model_path": mpath,
+                "format": "gguf",
+                "recommended": len(mutex_lanes) == 0,
+                "bench_summary": "llama.cpp OpenAI-compatible GGUF lane",
             }
         )
 

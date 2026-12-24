@@ -41,12 +41,28 @@ SWAPBAY_DEMO=1 python3 -m swapbay up
 
 ![SwapBay Interactive Demo](docs/screenshots/swapbay-demo.gif)
 
-Or install the launcher symlink into `~/.local/bin/swapbay`:
+## Install
+
+**Option A — Launcher symlink (zero build tools needed):**
 
 ```bash
+git clone https://github.com/PhilRobinluo/swapbay.git
+cd swapbay
 ./install.sh
 swapbay demo
 ```
+
+**Option B — Standard Python packaging (`uv tool` / `pipx` / editable):**
+
+```bash
+uv tool install git+https://github.com/PhilRobinluo/swapbay.git
+# or locally:
+pipx install .
+# or editable dev install:
+python3 -m pip install -e .
+```
+
+Zero third-party runtime dependencies either way (Python 3.10+ stdlib only; zero-build frontend).
 
 Open `http://127.0.0.1:4375` to click through the 4-layer switchboard, simulate a 1.5s graceful bay switch, inspect the P0 bypass wire, open the format-filtered local weight picker, and test in-memory harness connectors.
 
@@ -69,6 +85,27 @@ swapbay scan --write    # Save tailored ~/.config/swapbay/config.json
 ```
 
 All personal engine commands and paths stay purely inside `~/.config/swapbay/config.json` (never in the repository).
+
+### Engine Boundaries & Standalone Mode
+
+- **Mutex heavy engines (auto-configured when installed):** `oMLX` (`:8000`, uses parent `--model-dir`), `Rapid-MLX` (`:8080`, positional model arg after `serve`), `Strata` (`:8089`, with `--vision off --tune skip --access local` and inferred `--model`/`--family`), and `llama-server` (`:8081`, resolves shard folders to the first `.gguf`).
+- **Protected always-on engines (default):** `LM Studio` (`:1234`) and `Ollama` (`:11434`) stay in `protected_lanes` so SwapBay never stops or unloads them by accident.
+- **Only using Ollama or LM Studio?** SwapBay runs cleanly in **standalone protected pass-through mode** — your requests route through `127.0.0.1:4375/v1` with P0–P3 queueing, `/v1/models` aggregation, and harness connectors, without requiring a mutex engine. Add `oMLX`, `Rapid-MLX`, `Strata`, or `llama-server` whenever you want mutex heavy-bay hot-swapping.
+- **Custom virtualenv paths (e.g. non-PATH `omlx`):** Put the binary on `PATH`, or set its path directly in `mutex_lanes[].start_cmd` inside `~/.config/swapbay/config.json`.
+
+Minimal `llama-server` mutex bay snippet (optional, add under `mutex_lanes`):
+
+```json
+{
+  "id": "llama-gguf",
+  "label": "Llama.cpp GGUF",
+  "engine": "llama-server",
+  "model_id": "llama-gguf",
+  "port": 8081,
+  "start_cmd": ["llama-server", "-m", "~/Models/gguf/model.gguf", "--host", "127.0.0.1", "--port", "8081", "-c", "32768"],
+  "format": "gguf"
+}
+```
 
 ## Connect Your Harnesses
 
@@ -97,13 +134,13 @@ See [`config/swapbay.example.json`](config/swapbay.example.json) for a clean sta
 ## CLI Reference
 
 ```text
-swapbay up [--port 4375] [--demo]       Start gateway and switchboard UI
-swapbay demo [--port 4375]              Start pure in-memory 128 GB demo
-swapbay scan [--write] [--json]         Auto-discover RAM, engines, weights, harnesses
-swapbay status [--port 4375]            Inspect active bay and cooldown
-swapbay switch <lane> [--force]         Switch active mutex heavy bay
-swapbay connect <pi|opencode|magpie>    Preview, apply, check, or rollback connector
-swapbay doctor                          Verify Python, lsof, config, engines, locks
+swapbay up [--config PATH] [--port 4375] [--demo]       Start gateway and switchboard UI
+swapbay demo [--port 4375]                              Start pure in-memory 128 GB demo
+swapbay scan [--write] [--output PATH] [--json]         Auto-discover RAM, engines, weights, harnesses
+swapbay status [--port 4375] [--json]                   Inspect active bay and cooldown
+swapbay switch <lane> [--force] [--wait] [--port 4375]  Switch active mutex heavy bay
+swapbay connect <pi|opencode|magpie> [--dry-run]        Preview, apply, check, or rollback connector
+swapbay doctor [--config PATH] [--port 4375] [--json]   Verify Python, lsof, config, commands, locks
 ```
 
 ## Contributing

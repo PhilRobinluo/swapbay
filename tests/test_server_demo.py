@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
 import urllib.error
 import urllib.request
 import unittest
+from pathlib import Path
 
+from swapbay.config import config_from_dict
 from swapbay.demo import build_demo_config
-from swapbay.server import create_server
+from swapbay.server import SwapBayApp, create_server
 
 
 class TestDemoServer(unittest.TestCase):
@@ -99,6 +102,61 @@ class TestDemoServer(unittest.TestCase):
         self.assertEqual(c_sse, 200)
         self.assertIn("text/event-stream", ctype)
         self.assertIn("data: [DONE]", raw_sse)
+
+    def test_doctor_flags_broken_lane_commands_and_reports_standalone(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            single_mlx = Path(td) / "one-model"
+            single_mlx.mkdir()
+            (single_mlx / "config.json").write_text("{}", encoding="utf-8")
+            cfg_path.write_text("{}", encoding="utf-8")
+
+            bad_cfg = config_from_dict(
+                {
+                    "gateway": {"port": 4399},
+                    "protected_lanes": [],
+                    "mutex_lanes": [
+                        {
+                            "id": "bad-rapid",
+                            "label": "Bad Rapid",
+                            "engine": "rapid-mlx",
+                            "port": 8080,
+                            "start_cmd": ["python3", "serve", "--model", str(single_mlx)],
+                        },
+                        {
+                            "id": "bad-omlx",
+                            "label": "Bad oMLX",
+                            "engine": "omlx",
+                            "port": 8000,
+                            "start_cmd": ["python3", "serve", "--model-dir", str(single_mlx)],
+                        },
+                    ],
+                },
+                config_path=str(cfg_path),
+                demo=False,
+            )
+            report = SwapBayApp(bad_cfg, reconcile=False).get_doctor()
+            by_id = {c["id"]: c for c in report["checks"]}
+            self.assertFalse(by_id["lane-bad-rapid"]["ok"])
+            self.assertIn("--model", by_id["lane-bad-rapid"]["detail"])
+            self.assertFalse(by_id["lane-bad-omlx"]["ok"])
+            self.assertIn("parent", by_id["lane-bad-omlx"]["detail"])
+
+            standalone_cfg = config_from_dict(
+                {
+                    "gateway": {"port": 4399},
+                    "protected_lanes": [
+                        {"id": "ol", "label": "Ollama", "engine": "ollama", "model_id": "qwen3:8b", "port": 11434},
+                    ],
+                    "mutex_lanes": [],
+                },
+                config_path=str(cfg_path),
+                demo=False,
+            )
+            s_report = SwapBayApp(standalone_cfg, reconcile=False).get_doctor()
+            s_by_id = {c["id"]: c for c in s_report["checks"]}
+            self.assertIn("standalone_mode", s_by_id)
+            self.assertTrue(s_by_id["standalone_mode"]["ok"])
 
 
 if __name__ == "__main__":

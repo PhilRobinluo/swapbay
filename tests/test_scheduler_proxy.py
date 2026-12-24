@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -213,6 +214,56 @@ class TestSchedulerAndPassthrough(unittest.TestCase):
             proxy.server_close()
             stub.shutdown()
             stub.server_close()
+
+    def test_standalone_ollama_protected_fallback(self) -> None:
+        cfg = config_from_dict(
+            {
+                "gateway": {"port": 4375},
+                "protected_lanes": [
+                    {"id": "ollama-protected", "label": "Ollama", "engine": "ollama", "model_id": "qwen3:8b", "port": 11434},
+                ],
+                "mutex_lanes": [],
+            }
+        )
+        sw = MutexLaneSwitcher(cfg, persist=False)
+        sched = PriorityLeaseScheduler(cfg, sw)
+        ticket = sched.classify_and_prepare({}, {"model": "unknown-alias", "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(ticket.lane, "fast")
+        self.assertEqual(ticket.backend_name, "ollama")
+        self.assertEqual(ticket.backend_url, "http://127.0.0.1:11434")
+
+    def test_unconfigured_returns_503_not_port_8000(self) -> None:
+        cfg = config_from_dict({"gateway": {"port": 0}, "protected_lanes": [], "mutex_lanes": []})
+        sw = MutexLaneSwitcher(cfg, persist=False)
+        sched = PriorityLeaseScheduler(cfg, sw)
+
+        class DummyHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+            def do_POST(self):  # noqa: N802
+                execute_proxied_chat(self, cfg, sw, sched, dict(self.headers.items()), {"messages": []})
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), DummyHandler)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{srv.server_address[1]}/v1/chat/completions",
+                data=b'{"messages":[]}',
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                opener.open(req, timeout=3)
+            with ctx.exception:
+                self.assertEqual(ctx.exception.code, 503)
+                body = json.loads(ctx.exception.read().decode("utf-8"))
+                self.assertEqual(body["error"]["type"], "no_backend_configured")
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

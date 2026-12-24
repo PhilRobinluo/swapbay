@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
+import shutil
 import sys
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,10 +18,24 @@ from .connectors import apply_connector, get_connectors_status, rollback_connect
 from .demo import DemoConnectorStore, DemoRuntime, build_demo_history, build_demo_scan, build_demo_weights
 from .scheduler import PriorityLeaseScheduler, aggregate_openai_models, execute_proxied_chat
 from .switcher import MutexLaneSwitcher
-from .utils import TTLCache, compact_home, now_iso, port_open, resolve_lsof_bin
+from .utils import TTLCache, clean_env, compact_home, expand_path, now_iso, port_open, resolve_lsof_bin
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-WEB_DIR = ROOT_DIR / "web"
+
+
+def _resolve_web_dir() -> Path:
+    candidates = (
+        Path(__file__).resolve().parent / "web",
+        ROOT_DIR / "web",
+        Path(sys.prefix) / "share" / "swapbay" / "web",
+    )
+    for cand in candidates:
+        if (cand / "index.html").is_file():
+            return cand
+    return ROOT_DIR / "web"
+
+
+WEB_DIR = _resolve_web_dir()
 
 MIME_EXTRA = {
     ".js": "application/javascript; charset=utf-8",
@@ -105,7 +121,7 @@ class SwapBayApp:
                 "detail": lsof_bin if lsof_ok else "lsof not found (orphan cleanup degraded)",
             }
         )
-        cfg_path = get_config_path()
+        cfg_path = expand_path(self.cfg.config_path) if (self.cfg.config_path and not self.cfg.config_path.startswith("demo://")) else get_config_path()
         cfg_exists = cfg_path.is_file()
         checks.append(
             {
@@ -138,6 +154,51 @@ class SwapBayApp:
             }
         )
         if not self.cfg.demo:
+            if not self.cfg.mutex_lanes and self.cfg.protected_lanes:
+                checks.append(
+                    {
+                        "id": "standalone_mode",
+                        "label": "Gateway Routing Mode",
+                        "ok": True,
+                        "detail": (
+                            "Standalone protected mode (Ollama/LM Studio pass-through). "
+                            "Add oMLX, Rapid-MLX, Strata, or llama-server for mutex heavy-bay switching."
+                        ),
+                    }
+                )
+            path_env = clean_env()["PATH"]
+            for lane in self.cfg.mutex_lanes:
+                if not lane.start_cmd:
+                    checks.append(
+                        {
+                            "id": f"lane-{lane.id}",
+                            "label": f"Mutex · {lane.label} (:{lane.port})",
+                            "ok": True,
+                            "detail": "External/adopted lane (no managed start_cmd)",
+                        }
+                    )
+                    continue
+                cmd0 = os.path.expanduser(lane.start_cmd[0])
+                exe_ok = (Path(cmd0).is_file() and os.access(cmd0, os.X_OK)) if os.sep in cmd0 else bool(shutil.which(cmd0, path=path_env))
+                issues: list[str] = []
+                if not exe_ok:
+                    issues.append(f"executable not found: {compact_home(cmd0)}")
+                if lane.engine == "rapid-mlx" and "--model" in lane.start_cmd:
+                    issues.append("invalid --model flag (pass model path positionally after `serve`)")
+                if lane.engine == "omlx" and "--model-dir" in lane.start_cmd:
+                    idx = lane.start_cmd.index("--model-dir")
+                    if idx + 1 < len(lane.start_cmd):
+                        mdir = expand_path(lane.start_cmd[idx + 1])
+                        if (mdir / "config.json").is_file():
+                            issues.append("--model-dir points to a single model folder; use its parent directory")
+                checks.append(
+                    {
+                        "id": f"lane-{lane.id}",
+                        "label": f"Mutex · {lane.label} (:{lane.port})",
+                        "ok": not issues,
+                        "detail": "; ".join(issues) if issues else f"{lane.engine} command OK ({compact_home(cmd0)})",
+                    }
+                )
             for p in self.cfg.protected_lanes:
                 up = port_open(p.port)
                 checks.append(
@@ -417,8 +478,14 @@ def create_server(
     return server, app
 
 
-def run_server(host: str | None = None, port: int | None = None, *, demo: bool | None = None) -> int:
-    cfg = load_config(host_override=host, port_override=port, demo=demo)
+def run_server(
+    host: str | None = None,
+    port: int | None = None,
+    *,
+    config_path: str | Path | None = None,
+    demo: bool | None = None,
+) -> int:
+    cfg = load_config(path=config_path, host_override=host, port_override=port, demo=demo)
     server, app = create_server(cfg, host=cfg.host, port=cfg.port, reconcile=not cfg.demo)
     mode_tag = "DEMO SANDBOX" if app.cfg.demo else "LIVE"
     print(f"SwapBay v{__version__} [{mode_tag}] listening on http://{app.cfg.host}:{app.cfg.port}")

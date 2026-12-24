@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swapbay"
+dynamic = ["version"]
+description = "Zero-dependency local LLM mutex switchboard for Apple Silicon (one OpenAI-compatible port, Wait-to-Drain, protected bays)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["llm", "mlx", "gguf", "apple-silicon", "openai-compatible", "ollama", "lm-studio", "omlx"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS :: MacOS X",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Repository = "https://github.com/PhilRobinluo/swapbay"
+Issues = "https://github.com/PhilRobinluo/swapbay/issues"
+
+[project.scripts]
+swapbay = "swapbay.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "swapbay.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["swapbay*"]
+
+[tool.setuptools.data-files]
+"share/swapbay/web" = [
+  "web/index.html",
+  "web/styles.css",
+  "web/app.js",
+  "web/i18n.js",
+  "web/switchboard.js",
+]
+"share/swapbay/config" = [
+  "config/swapbay.example.json",
+]

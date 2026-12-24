@@ -10,11 +10,17 @@ from pathlib import Path
 from unittest import mock
 
 from swapbay.config import (
+    SUPPORTED_ENGINES,
+    _check_harness_points_to_port,
+    build_strata_launch_cmd,
     config_from_dict,
+    infer_strata_hints,
     is_protected_weight_name,
     load_config,
     parse_vm_stat_free_gb,
     recommend_config,
+    resolve_gguf_entry_file,
+    resolve_omlx_model_dir,
     save_config,
     scan_host,
     scan_local_weights,
@@ -144,6 +150,85 @@ class TestConfigAndScan(unittest.TestCase):
             self.assertEqual(report["hardware"]["total_memory_gb"], 128.0)
             self.assertEqual(report["hardware"]["memory_tier"], "96gb+")
             self.assertIsInstance(json.dumps(report), str)
+
+    def test_no_personal_paths_or_private_provider_names(self) -> None:
+        omlx_cands = SUPPORTED_ENGINES["omlx"]["candidate_paths"]
+        self.assertFalse(any("venv" in p or "bench" in p for p in omlx_cands))
+        with tempfile.TemporaryDirectory() as td:
+            oc = Path(td) / "opencode.json"
+            oc.write_text('{"provider": {"other-proxy": {"baseURL": "http://127.0.0.1:4375/v1"}}}', encoding="utf-8")
+            self.assertFalse(_check_harness_points_to_port("opencode", oc, 4375))
+            oc.write_text('{"provider": {"swapbay": {"baseURL": "http://127.0.0.1:4375/v1"}}}', encoding="utf-8")
+            self.assertTrue(_check_harness_points_to_port("opencode", oc, 4375))
+
+    def test_engine_command_generation_contracts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            model_dir = root / "org" / "sample-mlx"
+            model_dir.mkdir(parents=True)
+            (model_dir / "config.json").write_text("{}", encoding="utf-8")
+            (model_dir / "model.safetensors").write_bytes(b"x")
+
+            shard_dir = root / "org" / "Qwen3.8-Sample-GGUF"
+            shard_dir.mkdir(parents=True)
+            s1 = shard_dir / "sample-IQ3_S-00001-of-00002.gguf"
+            s2 = shard_dir / "sample-IQ3_S-00002-of-00002.gguf"
+            s1.write_bytes(b"1")
+            s2.write_bytes(b"2")
+
+            self.assertEqual(resolve_omlx_model_dir(model_dir), str(model_dir.parent))
+            self.assertEqual(resolve_omlx_model_dir(model_dir.parent), str(model_dir.parent))
+            self.assertEqual(resolve_gguf_entry_file(shard_dir), str(s1))
+            self.assertEqual(infer_strata_hints(shard_dir), ("iq3_s", "qwen"))
+
+            engines = [
+                {"id": "omlx", "installed": True, "running": False, "binary_path": "omlx", "served_models": []},
+                {"id": "rapid-mlx", "installed": True, "running": False, "binary_path": "rapid-mlx", "served_models": []},
+                {"id": "strata", "installed": True, "running": False, "binary_path": "strata", "served_models": []},
+                {"id": "llama-server", "installed": True, "running": False, "binary_path": "llama-server", "served_models": []},
+            ]
+            weights = [
+                {"id": "mlx/sample", "display_name": "sample-mlx", "format": "mlx", "size_gb": 20.0, "path": str(model_dir), "protected": False, "source": "local"},
+                {"id": "gguf/sample", "display_name": shard_dir.name, "format": "gguf", "size_gb": 60.0, "path": str(shard_dir), "protected": False, "source": "local"},
+            ]
+            rec = recommend_config({"total_memory_gb": 128.0, "memory_tier": "96gb+"}, engines, weights)
+            by_eng = {m["engine"]: m["start_cmd"] for m in rec["mutex_lanes"]}
+
+            # oMLX uses parent directory, not single model folder
+            self.assertEqual(by_eng["omlx"][by_eng["omlx"].index("--model-dir") + 1], str(model_dir.parent))
+            # Rapid-MLX takes model positionally right after `serve` (no --model flag)
+            self.assertNotIn("--model", by_eng["rapid-mlx"])
+            self.assertEqual(by_eng["rapid-mlx"][:3], ["rapid-mlx", "serve", str(model_dir)])
+            self.assertIn("--no-preflight", by_eng["rapid-mlx"])
+            self.assertIn("--disable-disk-caches", by_eng["rapid-mlx"])
+            # Strata passes explicit quant/family hints and offline-safe defaults
+            self.assertIn("--model", by_eng["strata"])
+            self.assertEqual(by_eng["strata"][by_eng["strata"].index("--model") + 1], "iq3_s")
+            self.assertEqual(by_eng["strata"][by_eng["strata"].index("--family") + 1], "qwen")
+            self.assertEqual(by_eng["strata"][by_eng["strata"].index("--vision") + 1], "off")
+            self.assertEqual(by_eng["strata"][by_eng["strata"].index("--tune") + 1], "skip")
+            self.assertEqual(by_eng["strata"][by_eng["strata"].index("--access") + 1], "local")
+            # llama-server resolves shard dir to first .gguf shard
+            self.assertEqual(by_eng["llama-server"][by_eng["llama-server"].index("-m") + 1], str(s1))
+
+            # Generic strata helper omits quant/family cleanly when undetectable
+            generic_cmd = build_strata_launch_cmd("strata", "~/Models/custom.gguf", "128K", 8089)
+            self.assertNotIn("--model", generic_cmd)
+            self.assertNotIn("--family", generic_cmd)
+            self.assertIn("--model-path", generic_cmd)
+
+    def test_ollama_only_non_embed_label(self) -> None:
+        engines = [
+            {"id": "ollama", "installed": True, "running": True, "binary_path": "ollama", "served_models": []},
+        ]
+        weights = [
+            {"id": "ollama:qwen3:8b", "display_name": "qwen3:8b", "format": "gguf", "size_gb": 5.0, "path": "ollama://qwen3:8b", "protected": False, "source": "ollama"},
+        ]
+        rec = recommend_config({"total_memory_gb": 64.0, "memory_tier": "48-64gb"}, engines, weights)
+        self.assertEqual(rec["mutex_lanes"], [])
+        self.assertEqual(len(rec["protected_lanes"]), 1)
+        self.assertEqual(rec["protected_lanes"][0]["model_id"], "qwen3:8b")
+        self.assertEqual(rec["protected_lanes"][0]["id"], "ollama-protected")
 
 
 if __name__ == "__main__":

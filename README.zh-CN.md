@@ -41,12 +41,28 @@ SWAPBAY_DEMO=1 python3 -m swapbay up
 
 ![SwapBay 交互演示动图](docs/screenshots/swapbay-demo.gif)
 
-也可以一键软链到 `~/.local/bin/swapbay`：
+## 安装方式
+
+**方式 A — 软链启动器（无需任何构建工具）：**
 
 ```bash
+git clone https://github.com/PhilRobinluo/swapbay.git
+cd swapbay
 ./install.sh
 swapbay demo
 ```
+
+**方式 B — 标准 Python 安装（`uv tool` / `pipx` / editable）：**
+
+```bash
+uv tool install git+https://github.com/PhilRobinluo/swapbay.git
+# 或本地安装：
+pipx install .
+# 或开发模式：
+python3 -m pip install -e .
+```
+
+两种方式均为零第三方运行时依赖（后端纯 Python 3.10+ 标准库，前端零构建）。
 
 打开 `http://127.0.0.1:4375`，可以直接体验四层交换台、1.5 秒平滑热切、琥珀色 P0 语音旁路、按格式过滤的本地权重挂载器，以及纯内存模拟的客户端一键接入/回滚。
 
@@ -69,6 +85,27 @@ swapbay scan --write    # 生成专属 ~/.config/swapbay/config.json
 ```
 
 所有个人启动命令与模型路径只保存在 `~/.config/swapbay/config.json`，不会进入 git 仓库。
+
+### 引擎边界与单独使用 Ollama / LM Studio
+
+- **互斥重型引擎（检测到自动生成配置）：** `oMLX`（`:8000`，`--model-dir` 自动指向父目录）、`Rapid-MLX`（`:8080`，模型路径紧跟 `serve` 作为位置参数）、`Strata`（`:8089`，默认带 `--vision off --tune skip --access local` 并从文件名推断 `--model` / `--family`）以及 `llama-server`（`:8081`，自动解析分片目录的首个 `.gguf` 文件）。
+- **默认常驻保护引擎：** `LM Studio`（`:1234`）与 `Ollama`（`:11434`）默认放入 `protected_lanes`，确保 SwapBay 绝不误停或卸载它们。
+- **只装了 Ollama 或 LM Studio 怎么办？** SwapBay 会自动工作在**保护舱直通模式**——请求仍可经 `127.0.0.1:4375/v1` 获得 P0–P3 排队、`/v1/models` 聚合和客户端一键接入；等你再装 `oMLX`、`Rapid-MLX`、`Strata` 或 `llama-server` 时自动激活重型互斥热切。
+- **自定义虚拟环境路径（如不在 `PATH` 中的 `omlx`）：** 把可执行文件加入 `PATH`，或直接在 `~/.config/swapbay/config.json` 的 `mutex_lanes[].start_cmd` 里填写真实路径。
+
+可选 `llama-server` 互斥舱配置片段（加到 `mutex_lanes`）：
+
+```json
+{
+  "id": "llama-gguf",
+  "label": "Llama.cpp GGUF",
+  "engine": "llama-server",
+  "model_id": "llama-gguf",
+  "port": 8081,
+  "start_cmd": ["llama-server", "-m", "~/Models/gguf/model.gguf", "--host", "127.0.0.1", "--port", "8081", "-c", "32768"],
+  "format": "gguf"
+}
+```
 
 ## 接入常用 Agent 客户端
 
@@ -97,13 +134,13 @@ swapbay connect magpie --dry-run
 ## 常用命令
 
 ```text
-swapbay up [--port 4375] [--demo]       启动网关与交换台界面
-swapbay demo [--port 4375]              启动纯内存 128 GB 演示模式
-swapbay scan [--write] [--json]         只读扫描内存、引擎、权重与客户端
-swapbay status [--port 4375]            查看当前激活舱位与冷却状态
-swapbay switch <lane> [--force]         切换互斥重型舱
-swapbay connect <pi|opencode|magpie>    预览、接入、检测或回滚客户端
-swapbay doctor                          检查 Python、lsof、配置、引擎与保护锁
+swapbay up [--config PATH] [--port 4375] [--demo]       启动网关与交换台界面
+swapbay demo [--port 4375]                              启动纯内存 128 GB 演示模式
+swapbay scan [--write] [--output PATH] [--json]         只读扫描内存、引擎、权重与客户端
+swapbay status [--port 4375] [--json]                   查看当前激活舱位与冷却状态
+swapbay switch <lane> [--force] [--wait] [--port 4375]  切换互斥重型舱
+swapbay connect <pi|opencode|magpie> [--dry-run]        预览、接入、检测或回滚客户端
+swapbay doctor [--config PATH] [--port 4375] [--json]   检查 Python、lsof、配置、启动命令与保护锁
 ```
 
 ## 参与共建

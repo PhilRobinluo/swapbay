@@ -606,7 +606,7 @@
       `;
       actionsHtml = `<button class="btn btn-sm" type="button" id="sw-btn-copy-url">${esc(t("btn_copy_url"))}</button>`;
     } else {
-      chipsHtml = `<span class="sw-insp-chip mono">${esc(meta.kind === "voice" ? "P0 Bypass" : "Shared :4375/v1")}</span>`;
+      chipsHtml = `<span class="sw-insp-chip mono">${esc(meta.kind === "voice" ? "P0 Bypass" : `Shared :${window.swapbayApp?.port || 4375}/v1`)}</span>`;
     }
 
     const fb =

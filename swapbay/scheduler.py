@@ -12,7 +12,7 @@ import urllib.parse
 import uuid
 from typing import Any
 
-from .config import SwapBayConfig
+from .config import SwapBayConfig, is_protected_weight_name
 from .switcher import MutexLaneSwitcher
 from .utils import http_json, now_iso
 
@@ -173,9 +173,15 @@ class PriorityLeaseScheduler:
 
     def _first_protected_chat_lane(self) -> Any | None:
         for p in self._cfg.protected_lanes:
-            if "embed" not in p.id.lower() and "embed" not in p.model_id.lower() and p.engine != "ollama":
+            if not is_protected_weight_name(f"{p.id} {p.model_id}") and p.engine != "ollama":
                 return p
         return None
+
+    def _first_protected_fallback_lane(self) -> Any | None:
+        for p in self._cfg.protected_lanes:
+            if not is_protected_weight_name(f"{p.id} {p.model_id}"):
+                return p
+        return self._cfg.protected_lanes[0] if self._cfg.protected_lanes else None
 
     def classify_and_prepare(self, headers: dict[str, str], body: dict[str, Any]) -> LeaseTicket:
         h_low = {str(k).lower(): str(v) for k, v in headers.items()}
@@ -241,8 +247,16 @@ class PriorityLeaseScheduler:
             backend_name = fallback.engine
             backend_url = fallback.url
         else:
-            backend_name = "unconfigured"
-            backend_url = "http://127.0.0.1:8000"
+            prot_fallback = self._first_protected_fallback_lane()
+            if prot_fallback is not None:
+                lane_kind = "fast"
+                backend_name = prot_fallback.engine
+                backend_url = prot_fallback.url
+                if not requested_model and prot_fallback.model_id:
+                    effective_model = prot_fallback.model_id
+            else:
+                backend_name = "unconfigured"
+                backend_url = ""
 
         with self._cond:
             self._seq += 1
@@ -530,6 +544,22 @@ def execute_proxied_chat(
 ) -> None:
     """Acquire mutex lane + priority lease and proxy `/v1/chat/completions` with zero mutation of sampling params."""
     ticket = scheduler.classify_and_prepare(headers, body)
+    if ticket.backend_name == "unconfigured" or not ticket.backend_url:
+        raw = json.dumps(
+            {
+                "error": {
+                    "message": "No local backend lane configured. Run `swapbay scan --write` or configure ~/.config/swapbay/config.json.",
+                    "type": "no_backend_configured",
+                }
+            }
+        ).encode("utf-8")
+        handler.send_response(503)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.end_headers()
+        handler.wfile.write(raw)
+        handler.wfile.flush()
+        return
     lane_acquired = False
     sse_headers_sent = False
 

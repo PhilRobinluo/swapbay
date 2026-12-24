@@ -23,7 +23,7 @@ from .utils import compact_home, http_json
 
 
 def _cmd_up(args: argparse.Namespace) -> int:
-    return run_server(host=args.host, port=args.port, demo=True if args.demo else None)
+    return run_server(host=args.host, port=args.port, config_path=args.config, demo=True if args.demo else None)
 
 
 def _cmd_demo(args: argparse.Namespace) -> int:
@@ -104,7 +104,7 @@ def _cmd_switch(args: argparse.Namespace) -> int:
 
 
 def _cmd_connect(args: argparse.Namespace) -> int:
-    cfg = load_config(port_override=args.port)
+    cfg = load_config(path=args.config, port_override=args.port)
     target = args.target
     if args.check:
         status = get_connectors_status(cfg)
@@ -139,7 +139,7 @@ def _cmd_connect(args: argparse.Namespace) -> int:
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
-    cfg = load_config(port_override=args.port)
+    cfg = load_config(path=args.config, port_override=args.port)
     app = SwapBayApp(cfg, reconcile=False)
     report = app.get_doctor()
     if args.json:
@@ -149,6 +149,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     for c in report["checks"]:
         mark = "OK  " if c["ok"] else "WARN"
         print(f"  [{mark}] {c['label']}: {c['detail']}")
+    if not report["all_ok"]:
+        print("\nNext step: run `swapbay scan --write` (if config is missing) or fix any [WARN] entries above.")
     return 0 if report["all_ok"] else 1
 
 
@@ -161,6 +163,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_up = sub.add_parser("up", help="Start the SwapBay gateway and switchboard UI")
+    p_up.add_argument("--config", type=Path, default=None, help="Path to config.json (overrides SWAPBAY_CONFIG)")
     p_up.add_argument("--host", default=None)
     p_up.add_argument("--port", type=int, default=None)
     p_up.add_argument("--demo", action="store_true", help="Run in pure in-memory demo sandbox mode")
@@ -193,6 +196,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_conn = sub.add_parser("connect", help="Inspect, preview, connect, or roll back a harness")
     p_conn.add_argument("target", choices=("pi", "opencode", "magpie"))
+    p_conn.add_argument("--config", type=Path, default=None, help="Path to config.json (overrides SWAPBAY_CONFIG)")
     p_conn.add_argument("--dry-run", action="store_true")
     p_conn.add_argument("--check", action="store_true")
     p_conn.add_argument("--rollback", action="store_true")
@@ -202,6 +206,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_conn.set_defaults(func=_cmd_connect)
 
     p_doc = sub.add_parser("doctor", help="Check Python, lsof, config, engines, and protected ports")
+    p_doc.add_argument("--config", type=Path, default=None, help="Path to config.json (overrides SWAPBAY_CONFIG)")
     p_doc.add_argument("--port", type=int, default=None)
     p_doc.add_argument("--json", action="store_true")
     p_doc.set_defaults(func=_cmd_doctor)
